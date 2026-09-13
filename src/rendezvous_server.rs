@@ -105,6 +105,19 @@ const CHECK_RELAY_TIMEOUT: u64 = 3_000;
 static ALWAYS_USE_RELAY: AtomicBool = AtomicBool::new(false);
 static MUST_LOGIN: AtomicBool = AtomicBool::new(false);
 
+fn must_login_token_error(token: &str) -> Option<String> {
+    if !MUST_LOGIN.load(Ordering::SeqCst) {
+        return None;
+    }
+    if token.is_empty() {
+        return Some(String::from("Connection failed, please login!"));
+    }
+    if jwt::SECRET.is_empty() || jwt::verify_token(token).is_err() {
+        return Some(String::from("Token error, please log out and log back in!"));
+    }
+    None
+}
+
 // Store punch hole requests
 use once_cell::sync::Lazy;
 use tokio::sync::Mutex as TokioMutex; // differentiate if needed
@@ -535,6 +548,15 @@ impl RendezvousServer {
                     if let Some(sink) = sink.take() {
                         self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
                     }
+                    if let Some(err) = must_login_token_error(&rf.token) {
+                        let mut msg_out = RendezvousMessage::new();
+                        msg_out.set_relay_response(RelayResponse {
+                            refuse_reason: err,
+                            ..Default::default()
+                        });
+                        allow_err!(self.send_to_tcp_sync(msg_out, addr).await);
+                        return true;
+                    }
                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
                         let mut msg_out = RendezvousMessage::new();
                         rf.socket_addr = AddrMangle::encode(addr).into();
@@ -615,39 +637,26 @@ impl RendezvousServer {
                     }
                 }
                 Some(rendezvous_message::Union::KeyExchange(ex)) => {
-                    log::trace!("KeyExchange {:?} <- bytes: {:?}", addr, hex::encode(&bytes));
                     if ex.keys.len() != 2 {
-                        log::error!("Handshake failed: invalid phase 2 key exchange message");
+                        log::error!("Handshake failed: invalid phase 2 key exchange message from {:?}", addr);
                         return false;
                     }
-                    log::trace!("KeyExchange their_pk: {:?}", hex::encode(&ex.keys[0]));
-                    log::trace!("KeyExchange box: {:?}", hex::encode(&ex.keys[1]));
-                    let their_pk: [u8; 32] = ex.keys[0].to_vec().try_into().unwrap();
-                    let cryptobox: [u8; 48] = ex.keys[1].to_vec().try_into().unwrap();
-                    let symetric_key = get_symetric_key_from_msg(
-                        self.inner.secure_tcp_sk_b.0,
-                        their_pk,
-                        &cryptobox,
-                    );
-                    log::debug!("KeyExchange symetric key: {:?}", hex::encode(&symetric_key));
-                    let key = secretbox::Key::from_slice(&symetric_key);
-                    match key {
-                        Some(key) => {
-                            // ponytail: separate decryptor. The sink (and its encryptor) is moved into
-                            // tcp_punch on the first PunchHoleRequest, so later messages on this stream
-                            // (the client's punch retries #2/#3) could not be decrypted and killed the connection.
-                            *dec = secretbox::Key::from_slice(&symetric_key).map(Encrypt::new);
+                    match Encrypt::decode(&ex.keys[1], &ex.keys[0], &self.inner.secure_tcp_sk_b) {
+                        Ok(key) => {
+                            // Separate decryptor: the sink encryptor is moved into tcp_punch
+                            // on the first PunchHoleRequest; later retries still decrypt here.
+                            *dec = Some(Encrypt::new(key.clone()));
                             if let Some(sink) = sink.as_mut() {
                                 match sink {
-                                    Sink::Wss(s) => s.encrypt = Some(Encrypt::new(key)),
+                                    Sink::Wss(s) => s.encrypt = Some(Encrypt::new(key.clone())),
                                     Sink::Tss(s) => s.encrypt = Some(Encrypt::new(key)),
                                 }
                             }
-                            log::debug!("KeyExchange symetric key set");
+                            log::debug!("KeyExchange accepted from {:?}", addr);
                             return true;
                         }
-                        None => {
-                            log::error!("KeyExchange symetric key NOT set");
+                        Err(e) => {
+                            log::error!("KeyExchange failed from {:?}: {}", addr, e);
                             return false;
                         }
                     }
@@ -905,28 +914,13 @@ impl RendezvousServer {
             });
             return Ok((msg_out, None));
         }
-        // if secret is not empty check token by jwt
-        if MUST_LOGIN.load(Ordering::SeqCst) {
-            if ph.token.is_empty() {
-                let mut msg_out = RendezvousMessage::new();
-                msg_out.set_punch_hole_response(PunchHoleResponse {
-                    other_failure: String::from("Connection failed, please login!"),
-                    ..Default::default()
-                });
-                return Ok((msg_out, None));
-            } else if !jwt::SECRET.is_empty() {
-                let token = ph.token;
-                let token = jwt::verify_token(token.as_str());
-                if token.is_err() {
-                    let mut msg_out = RendezvousMessage::new();
-                    msg_out.set_punch_hole_response(PunchHoleResponse {
-                        //提示重新登录
-                        other_failure: String::from("Token error, please log out and log back in!"),
-                        ..Default::default()
-                    });
-                    return Ok((msg_out, None));
-                }
-            }
+        if let Some(err) = must_login_token_error(&ph.token) {
+            let mut msg_out = RendezvousMessage::new();
+            msg_out.set_punch_hole_response(PunchHoleResponse {
+                other_failure: err,
+                ..Default::default()
+            });
+            return Ok((msg_out, None));
         }
         let id = ph.id;
         // punch hole request from A, relay to B,
@@ -1646,21 +1640,4 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
     Ok(s)
 }
 
-fn get_symetric_key_from_msg(
-    our_sk_b: [u8; 32],
-    their_pk_b: [u8; 32],
-    sealed_value: &[u8; 48],
-) -> [u8; 32] {
-    let their_pk_b = box_::PublicKey(their_pk_b);
-    let nonce = box_::Nonce([0u8; box_::NONCEBYTES]);
-    let sk = box_::SecretKey(our_sk_b);
-    let key = box_::open(sealed_value, &nonce, &their_pk_b, &sk);
-    match key {
-        Ok(key) => {
-            let mut key_array = [0u8; 32];
-            key_array.copy_from_slice(&key);
-            key_array
-        }
-        Err(e) => panic!("Error while opening the seal key{:?}", e),
-    }
-}
+
