@@ -28,10 +28,6 @@ jobs:
       matrix:
         job:
           - { name: "amd64",   target: "x86_64-unknown-linux-musl" }
-          - { name: "arm64v8", target: "aarch64-unknown-linux-musl" }
-          - { name: "armv7",   target: "armv7-unknown-linux-musleabihf" }
-          - { name: "i386",    target: "i686-unknown-linux-musl" }
-          #- { name: "amd64fb", target: "x86_64-unknown-freebsd" }
 
     steps:
       - name: Checkout
@@ -80,9 +76,6 @@ jobs:
       matrix:
         job:
           - { name: "amd64",   docker_platform: "linux/amd64",  s6_platform: "x86_64" }
-          - { name: "arm64v8", docker_platform: "linux/arm64",  s6_platform: "aarch64" }
-          - { name: "armv7",   docker_platform: "linux/arm/v7", s6_platform: "armhf" }
-#          - { name: "i386",    docker_platform: "linux/386",    s6_platform: "i686" }
 
     steps:
       - name: Checkout
@@ -172,27 +165,21 @@ jobs:
         run: |
           docker buildx imagetools create \
             -t ghcr.io/${{ github.repository }}-s6:${{ env.GIT_TAG }} \
-            ghcr.io/${{ github.repository }}-s6:${{ env.GIT_TAG }}-amd64 \
-            ghcr.io/${{ github.repository }}-s6:${{ env.GIT_TAG }}-arm64v8 \
-            ghcr.io/${{ github.repository }}-s6:${{ env.GIT_TAG }}-armv7
+            ghcr.io/${{ github.repository }}-s6:${{ env.GIT_TAG }}-amd64
 
       # Create and push manifest for :major tag
       - name: Create and push manifest (:major)
         run: |
           docker buildx imagetools create \
             -t ghcr.io/${{ github.repository }}-s6:${{ env.MAJOR_TAG }} \
-            ghcr.io/${{ github.repository }}-s6:${{ env.MAJOR_TAG }}-amd64 \
-            ghcr.io/${{ github.repository }}-s6:${{ env.MAJOR_TAG }}-arm64v8 \
-            ghcr.io/${{ github.repository }}-s6:${{ env.MAJOR_TAG }}-armv7
+            ghcr.io/${{ github.repository }}-s6:${{ env.MAJOR_TAG }}-amd64
 
       # Create and push manifest for :latest tag
       - name: Create and push manifest (:latest)
         run: |
           docker buildx imagetools create \
             -t ghcr.io/${{ github.repository }}-s6:${{ env.LATEST_TAG }} \
-            ghcr.io/${{ github.repository }}-s6:${{ env.LATEST_TAG }}-amd64 \
-            ghcr.io/${{ github.repository }}-s6:${{ env.LATEST_TAG }}-arm64v8 \
-            ghcr.io/${{ github.repository }}-s6:${{ env.LATEST_TAG }}-armv7
+            ghcr.io/${{ github.repository }}-s6:${{ env.LATEST_TAG }}-amd64
 
   # Build and push single-arch Docker images to ghcr.io
   create-classic-images:
@@ -204,9 +191,6 @@ jobs:
       matrix:
         job:
           - { name: "amd64",   docker_platform: "linux/amd64" }
-          - { name: "arm64v8", docker_platform: "linux/arm64" }
-          - { name: "armv7",   docker_platform: "linux/arm/v7" }
-          - { name: "i386",    docker_platform: "linux/386" }
 
     steps:
       - name: Checkout
@@ -294,27 +278,18 @@ jobs:
         run: |
           docker buildx imagetools create \
             -t ghcr.io/${{ github.repository }}:${{ env.GIT_TAG }} \
-            ghcr.io/${{ github.repository }}:${{ env.GIT_TAG }}-amd64 \
-            ghcr.io/${{ github.repository }}:${{ env.GIT_TAG }}-arm64v8 \
-            ghcr.io/${{ github.repository }}:${{ env.GIT_TAG }}-armv7 \
-            ghcr.io/${{ github.repository }}:${{ env.GIT_TAG }}-i386
+            ghcr.io/${{ github.repository }}:${{ env.GIT_TAG }}-amd64
 
       # Create and push manifest for :major tag
       - name: Create and push manifest (:major)
         run: |
           docker buildx imagetools create \
             -t ghcr.io/${{ github.repository }}:${{ env.MAJOR_TAG }} \
-            ghcr.io/${{ github.repository }}:${{ env.MAJOR_TAG }}-amd64 \
-            ghcr.io/${{ github.repository }}:${{ env.MAJOR_TAG }}-arm64v8 \
-            ghcr.io/${{ github.repository }}:${{ env.MAJOR_TAG }}-armv7 \
-            ghcr.io/${{ github.repository }}:${{ env.MAJOR_TAG }}-i386
+            ghcr.io/${{ github.repository }}:${{ env.MAJOR_TAG }}-amd64
 
       # Create and push manifest for :latest tag
       - name: Create and push manifest (:latest)
         run: |
           docker buildx imagetools create \
             -t ghcr.io/${{ github.repository }}:${{ env.LATEST_TAG }} \
-            ghcr.io/${{ github.repository }}:${{ env.LATEST_TAG }}-amd64 \
-            ghcr.io/${{ github.repository }}:${{ env.LATEST_TAG }}-arm64v8 \
-            ghcr.io/${{ github.repository }}:${{ env.LATEST_TAG }}-armv7 \
-            ghcr.io/${{ github.repository }}:${{ env.LATEST_TAG }}-i386
+            ghcr.io/${{ github.repository }}:${{ env.LATEST_TAG }}-amd64
